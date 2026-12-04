@@ -7,39 +7,39 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: unzip -q MS-Sound-source.zip
-      - name: Fetch humla library
+      - name: Unzip source
+        run: unzip -q MS-Sound-source.zip
+      - name: Fetch humla and patch
+        working-directory: mumla
         run: |
-          cd mumla
           rm -rf libraries/humla
           git clone https://gitlab.com/quite/humla.git libraries/humla
           git -C libraries/humla checkout 7966f3828d6ed87ef29c517abfade6ad7998cdc5
           git -C libraries/humla submodule update --init --recursive
+          python3 ms_patch/patch_humla.py libraries/humla
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - name: Install Android NDK 25
+      - uses: android-actions/setup-android@v3
+      - name: Build APK
+        working-directory: mumla
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;25.1.8937393"
-      - name: Build spongycastle jar
-        run: |
-          cd mumla/libraries/humla/libs/humla-spongycastle
-          chmod +x ../../gradlew
-          ../../gradlew jar --no-daemon
-      - name: Build
-        run: |
-          cd mumla
           chmod +x gradlew
-          ./gradlew assembleFossDebug --no-daemon
-      - run: |
+          ./gradlew assembleFossDebug --no-daemon --stacktrace > ../build.log 2>&1 || {
+            grep -E "error:|error: |What went wrong|AAPT|Execution failed" -A3 ../build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          }
+      - name: Rename APK
+        run: |
           mkdir out
           find mumla/app/build/outputs/apk -name "*.apk" -exec cp {} out/MS-Sound.apk \;
       - uses: actions/upload-artifact@v4
         with:
           name: MS-Sound-APK
           path: out/MS-Sound.apk
-          
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
