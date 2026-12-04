@@ -8,10 +8,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Unzip source
-        run: unzip -q MS-Sound-source.zip
+        run: |
+          trap 'echo "::error::FAIL unzip: $BASH_COMMAND | files: $(ls | tr "\n" " ")"' ERR
+          unzip -q MS-Sound-source.zip
+          ls mumla > /dev/null
       - name: Fetch humla and patch
         working-directory: mumla
         run: |
+          trap 'echo "::error::FAIL humla: $BASH_COMMAND"' ERR
           rm -rf libraries/humla
           git clone https://gitlab.com/quite/humla.git libraries/humla
           git -C libraries/humla checkout 7966f3828d6ed87ef29c517abfade6ad7998cdc5
@@ -27,7 +31,8 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleFossDebug --no-daemon --stacktrace > ../build.log 2>&1 || {
-            grep -E "error:|error: |What went wrong|AAPT|Execution failed" -A3 ../build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+            echo "::error::GRADLE FAILED"
+            grep -E "error:|What went wrong|Execution failed" -A3 ../build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           }
       - name: Rename APK
@@ -43,3 +48,4 @@ jobs:
         with:
           name: build-log
           path: build.log
+          if-no-files-found: ignore
