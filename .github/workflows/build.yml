@@ -1,41 +1,53 @@
 name: Build MS Sound
 on:
   push:
+    paths-ignore:
+      - 'build-log.txt'
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip source
-        run: |
-          trap 'echo "::error::FAIL unzip: $BASH_COMMAND | files: $(ls | tr "\n" " ")"' ERR
-          unzip -q MS-Sound-source.zip
-          ls mumla > /dev/null
-      - name: Fetch humla and patch
-        working-directory: mumla
-        run: |
-          trap 'echo "::error::FAIL humla: $BASH_COMMAND"' ERR
-          rm -rf libraries/humla
-          git clone https://gitlab.com/quite/humla.git libraries/humla
-          git -C libraries/humla checkout 7966f3828d6ed87ef29c517abfade6ad7998cdc5
-          git -C libraries/humla submodule update --init --recursive
-          python3 ms_patch/patch_humla.py libraries/humla
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
       - uses: android-actions/setup-android@v3
-      - name: Build APK
-        working-directory: mumla
+      - name: Build
         run: |
-          chmod +x gradlew
-          ./gradlew assembleFossDebug --no-daemon --stacktrace > ../build.log 2>&1 || {
-            echo "::error::GRADLE FAILED"
-            grep -E "error:|What went wrong|Execution failed" -A3 ../build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
-            exit 1
-          }
-      - name: Rename APK
+          set +e
+          (
+            set -ex
+            unzip -q MS-Sound-source.zip
+            cd mumla
+            rm -rf libraries/humla
+            git clone https://gitlab.com/quite/humla.git libraries/humla
+            git -C libraries/humla checkout 7966f3828d6ed87ef29c517abfade6ad7998cdc5
+            git -C libraries/humla submodule update --init --recursive
+            python3 ms_patch/patch_humla.py libraries/humla
+            chmod +x gradlew
+            ./gradlew assembleFossDebug --no-daemon --stacktrace
+          ) > full.log 2>&1
+          echo $? > status.txt
+          grep -E "error:|What went wrong|FAILED|WARN" -A4 full.log | head -80 > build-log.txt
+          echo "----- TAIL -----" >> build-log.txt
+          tail -n 60 full.log >> build-log.txt
+          echo "status=$(cat status.txt)" >> build-log.txt
+      - name: Save log to repo
+        if: always()
+        run: |
+          git config user.name "build-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add build-log.txt
+          git commit -qm "build log" || true
+          git pull -q --rebase || true
+          git push || true
+      - name: Check result
+        run: test "$(cat status.txt)" = "0"
+      - name: Collect APK
         run: |
           mkdir out
           find mumla/app/build/outputs/apk -name "*.apk" -exec cp {} out/MS-Sound.apk \;
@@ -43,9 +55,3 @@ jobs:
         with:
           name: MS-Sound-APK
           path: out/MS-Sound.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: build-log
-          path: build.log
-          if-no-files-found: ignore
