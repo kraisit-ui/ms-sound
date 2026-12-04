@@ -16,7 +16,6 @@ jobs:
           java-version: 21
       - uses: android-actions/setup-android@v3
       - name: Build
-        id: build
         shell: bash
         run: |
           set +e
@@ -24,8 +23,12 @@ jobs:
           LOG="$GITHUB_WORKSPACE/logs/full.log"
           (
             set -ex
-            unzip -q MS-Sound-source.zip
-            cd mumla
+            ls -la
+            if [ -f MS-Sound-source.zip ]; then unzip -q -o MS-Sound-source.zip; fi
+            G=$(find . -maxdepth 3 -name gradlew | head -1)
+            if [ -z "$G" ]; then echo "ERROR: gradlew not found in repo"; exit 1; fi
+            cd "$(dirname "$G")"
+            pwd
             rm -rf libraries/humla
             git clone https://gitlab.com/quite/humla.git libraries/humla
             git -C libraries/humla checkout 7966f3828d6ed87ef29c517abfade6ad7998cdc5
@@ -36,21 +39,20 @@ jobs:
               -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
           ) > "$LOG" 2>&1
           CODE=$?
-          echo "exit code: $CODE"
-          echo "code=$CODE" >> "$GITHUB_OUTPUT"
           if [ "$CODE" != "0" ]; then
             {
               echo "## Build FAILED (exit $CODE)"
+              echo "### Last 40 lines"
               echo '```'
-              grep -nE "error:|What went wrong|FAILED|Execution failed|Could not|No such file|fatal:|Exception|OutOfMemory|NDK|CMake" "$LOG" | head -40
+              tail -40 "$LOG"
               echo '```'
-              echo "### Last 60 lines"
+              echo "### Error lines"
               echo '```'
-              tail -60 "$LOG"
+              grep -nE "error|Error|What went wrong|FAILED|Could not|fatal|cannot|No such" "$LOG" | head -30
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            grep -E "error:|What went wrong|fatal:|Execution failed" "$LOG" | head -10 | while read -r l; do
-              echo "::error title=Build error::$(echo "$l" | cut -c1-400)"
+            tail -6 "$LOG" | while read -r l; do
+              echo "::error title=Build log tail::$(echo "$l" | cut -c1-300)"
             done
           fi
           exit $CODE
@@ -64,7 +66,7 @@ jobs:
       - name: Collect APK
         run: |
           mkdir out
-          find mumla/app/build/outputs/apk -name "*.apk" -exec cp {} out/MS-Sound.apk \;
+          find . -path '*build/outputs/apk*' -name '*.apk' -exec cp {} out/MS-Sound.apk \;
       - uses: actions/upload-artifact@v4
         with:
           name: MS-Sound-APK
